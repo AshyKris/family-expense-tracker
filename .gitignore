@@ -9,3 +9,6 @@ dist/
 *.pem
 *.key
 /pages-release/
+
+/.vs/
+/*v1.2.txt

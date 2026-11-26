@@ -18,8 +18,16 @@ export default defineConfig(async ({mode}) => {
       for (const path of ['index.html','manifest.webmanifest','icon.svg','sw.js']) {
         hash.update(await readFile(join('dist',path)));
       }
+      const html = await readFile('dist/index.html','utf8');
+      const assets = Array.from(html.matchAll(/(?:src|href)="(\.\/assets\/[^"]+)"/g), item => item[1]);
+      if (!assets.length) throw Error('Missing application assets');
+      const resources = {};
+      for (const url of ['./','./index.html','./icon.svg','./manifest.webmanifest',...assets]) {
+        const bytes = await readFile(join('dist',url === './' ? 'index.html' : url));
+        resources[url] = 'sha256-' + createHash('sha256').update(bytes).digest('base64');
+      }
       const worker = await readFile('dist/sw.js','utf8');
-      await writeFile('dist/sw.js', worker.replace('__BUILD_ID__', hash.digest('hex').slice(0,20)));
+      await writeFile('dist/sw.js', worker.replace('__BUILD_ID__', hash.digest('hex').slice(0,20)).replace('/* bundle resources */ {}',JSON.stringify(resources)));
     },
     apply: 'build',
   }],

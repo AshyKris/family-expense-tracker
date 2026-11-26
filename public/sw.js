@@ -2,16 +2,18 @@ const scope = self.registration.scope;
 const prefix = 'family-expenses:' + new URL(scope).pathname + ':';
 const cacheName = prefix + '__BUILD_ID__';
 const resolve = path => new URL(path, scope).href;
+const resources = /* bundle resources */ {};
+self.addEventListener('message', event => {
+  if (event.data?.type==='ACTIVATE_UPDATE') event.waitUntil(self.skipWaiting());
+});
 
 self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(cacheName);
-  const request = path => new Request(resolve(path), {cache:'reload'});
-  await cache.addAll(['./','./index.html','./manifest.webmanifest','./icon.svg'].map(request));
-  const html = await (await cache.match(resolve('./index.html'))).text();
-  const assets = Array.from(html.matchAll(/(?:src|href)="([^"]+)"/g), match => resolve(match[1]))
-    .filter(url => url.startsWith(resolve('./assets/')));
-  if (!assets.length) throw Error('Missing application assets');
-  await cache.addAll(assets.map(url => new Request(url,{cache:'reload'})));
+  // A partial deployment must not replace the last complete offline shell.
+  const requests = Object.entries(resources).map(([url,integrity]) =>
+    new Request(resolve(url), {cache:'reload',integrity}));
+  if (requests.length < 5) throw Error('Incomplete application shell');
+  await cache.addAll(requests);
 })()));
 
 self.addEventListener('activate', event => event.waitUntil((async () => {
