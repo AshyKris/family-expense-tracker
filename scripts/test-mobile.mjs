@@ -1,18 +1,16 @@
 // Disposable WebKit, served entirely from loopback. Run on CI before deployment.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
-import {readFile} from 'node:fs/promises';
-import {build} from 'esbuild';
+import {createServer} from 'vite';
 import {webkit} from 'playwright';
-const bundle=await build({entryPoints:['src/main.js'],bundle:true,format:'iife',write:false,
-  loader:{'.css':'empty'},define:{'import.meta.env':'{}'}});
-const css=await readFile('src/style.css','utf8');
-const server=createServer((req,res)=>{
-  if(req.url==='/ui.js'){res.setHeader('content-type','application/javascript');res.end(bundle.outputFiles[0].text)}
-  else if(req.url==='/ui.css'){res.setHeader('content-type','text/css');res.end(css)}
-  else res.end('<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="stylesheet" href="/ui.css"><main id="app"></main><script src="/ui.js"></script>');
+
+// Serve the actual index.html and entry module with their normal browser MIME
+// types. The layout fixture has its own storage and never opens a cloud session.
+const server=await createServer({
+  mode:'test',envDir:false,logLevel:'error',
+  define:{'import.meta.env.VITE_SUPABASE_URL':'""','import.meta.env.VITE_SUPABASE_ANON_KEY':'""'},
+  server:{host:'127.0.0.1',port:0,open:false,hmr:false},
 });
-await new Promise(r=>server.listen(0,'127.0.0.1',r));
+await server.listen();
 let browser;
 try {
   browser=await webkit.launch();
@@ -20,7 +18,12 @@ try {
     const page=await browser.newPage({viewport:{width,height:760},isMobile:true,hasTouch:true});
     page.setDefaultTimeout(5000);page.on('dialog',d=>d.accept());
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
-    await page.goto('http://127.0.0.1:'+server.address().port);
+    const response=await page.goto(server.resolvedUrls.local[0]);
+    assert.equal(response.status(),200);
+    assert.match(response.headers()['content-type'],/text\/html/);
+    await page.locator('#indicator').waitFor({state:'visible'}).catch(err=>{
+      throw Error('Application startup at '+width+'px: '+(errors.join('; ')||err.message));
+    });
     const check=async screen=>{
       const failures=await page.evaluate(()=>{
         const issues=[];
@@ -65,5 +68,5 @@ try {
   }
   console.log('WebKit: 6 mobile widths, 2 themes, native controls, compact viewport, charts, large text passed.');
 } finally {
-  await browser?.close();await new Promise(resolve=>server.close(resolve));
+  await browser?.close();await server.close();
 }
