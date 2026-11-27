@@ -14,10 +14,10 @@ export async function unlock(text) {
   return {key, derivationKey, fingerprint};
 }
 
-function budgetKey(derivationKey, family, purpose) {
+function domainKey(derivationKey, family, kind, purpose) {
   return crypto.subtle.deriveKey({
     name:'HKDF', hash:'SHA-256', salt:encoder.encode(family),
-    info:encoder.encode('family-expense-tracker/budget/v1/'+purpose),
+    info:encoder.encode('family-expense-tracker/'+kind+'/v1/'+purpose),
   }, derivationKey, {name:'AES-GCM', length:256}, false, ['encrypt','decrypt']);
 }
 
@@ -35,14 +35,13 @@ export async function open(key, box, context) {
 }
 // Only local commits hold this lock. Slow HTTP must never block offline entry.
 export async function makeVault(api, user, family, keys, kind = 'expense') {
-  if (kind !== 'expense' && kind !== 'budget') throw Error('Unknown vault kind');
-  // Keep expense keys and v1 ciphertext compatible. Budget rows and budget
-  // caches are separate encryption domains shared deterministically by both phones.
-  const key = kind === 'budget' ? await budgetKey(keys.derivationKey,family,'revision') : keys.key;
-  const cacheKey = kind === 'budget' ? await budgetKey(keys.derivationKey,family,'cache') : keys.key;
+  if (kind !== 'expense' && kind !== 'budget' && kind !== 'category') throw Error('Unknown vault kind');
+  // Preserve legacy expenses. Each new journal and its cache have distinct keys.
+  const key = kind !== 'expense' ? await domainKey(keys.derivationKey,family,kind,'revision') : keys.key;
+  const cacheKey = kind !== 'expense' ? await domainKey(keys.derivationKey,family,kind,'cache') : keys.key;
   const idField = kind + '_id';
   const table = kind + '_revisions';
-  const slot = (kind === 'expense' ? 'family-vault-v1:' : 'family-budget-v1:') + family + ':' + user;
+  const slot = (kind === 'expense' ? 'family-vault-v1:' : 'family-'+kind+'-v1:') + family + ':' + user;
   const localContext = ['cache', slot];
   const context = row => [kind,1,row.family_id,row[idField],row.revision,row.operation_id,row.actor];
   const cached = localStorage.getItem(slot);
@@ -60,12 +59,17 @@ export async function makeVault(api, user, family, keys, kind = 'expense') {
   }
   function latest() {
     const rows = {...state.heads};
-    for (const item of state.queue) rows[item.box[idField]] = item;
+    for (const item of state.queue) {
+      const id=item.box[idField];
+      if (kind==='category' && rows[id]?.value.deleted) continue;
+      rows[id]=item;
+    }
     return rows;
   }
   async function operation(value, expected) {
     const current = latest()[value.id];
     if ((current?.box.operation_id || null) !== expected) throw Error('Запись изменилась. Проверьте новую версию перед сохранением.');
+    if (kind==='category' && current?.value.deleted && !value.deleted) throw Error('Категория уже удалена.');
     const box = {family_id:family,[idField]:value.id,revision:(current?.box.revision || 0)+1, actor:user,operation_id:crypto.randomUUID()};
     const clean = {...value};
     delete clean._operation;
@@ -88,7 +92,13 @@ export async function makeVault(api, user, family, keys, kind = 'expense') {
       }
       if (data.length < 500) break;
     }
-    if (Object.keys(pulled).length) await change(s => ({...s,heads:{...s.heads,...pulled}}));
+    if (Object.keys(pulled).length) await change(s => {
+      const heads={...s.heads,...pulled}, conflicts={...s.conflicts};
+      if (kind==='category') for (const [id,head] of Object.entries(pulled)) {
+        if (head.value.deleted) delete conflicts[id];
+      }
+      return {...s,heads,conflicts};
+    });
     for (const op of [...state.queue]) {
       const body = op.box, id = body[idField];
       const {error} = await api.from(table).insert(body);
@@ -105,11 +115,29 @@ export async function makeVault(api, user, family, keys, kind = 'expense') {
             const queue = s.queue.filter(item=>item.box[idField]!==id);
             const heads = {...s.heads};
             if ((heads[id]?.box.revision || 0)<remote.revision) heads[id]=winner;
+            if (kind === 'category') {
+              const conflicts = {...s.conflicts};
+              delete conflicts[id];
+              // Deletion wins every race. Rebase it on the latest authenticated
+              // head, including when a stale device queued several edits.
+              if (heads[id].value.deleted) return {...s,heads,queue,conflicts};
+              if (local.deleted) {
+                const next = {...body, revision:heads[id].box.revision+1, operation_id:crypto.randomUUID()};
+                const box = {...next,...await seal(key,local,context(next))};
+                return {...s,heads,queue:[...queue,{box,value:local}],conflicts};
+              }
+              conflicts[id]=local;
+              return {...s,heads,queue,conflicts};
+            }
             if (kind === 'budget') return {...s,heads,queue,conflicts:{...s.conflicts,[id]:local}};
             const copy = {...local,id:crypto.randomUUID(),deleted_at:null,note:
               (local.deleted_at ? '[Конфликт удаления] ' : '[Конфликт правки] ') + (local.note||'')};
             return {...s,heads,queue:[...queue,await operation(copy,null)]};
           });
+          if (kind === 'category') {
+            if (state.conflicts?.[id]) throw Error('Конфликт категории. Откройте Мои категории.');
+            return; // Remaining operations will retry from the current queue.
+          }
           throw Error(kind === 'budget' ? 'Конфликт лимита. Откройте месячный лимит и выберите вариант.' : 'Конфликт расхода. Обе версии сохранены в истории.');
         }
       }

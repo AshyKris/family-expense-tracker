@@ -3,6 +3,8 @@ export const categories = {
   'Здоровье':'heart','Кот':'paw','Развлечения':'game','Другое':'dots',
 };
 const paths = {
+  face:'M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M8 8v2m8-2v2m-4-1v5h-2m-2 2q4 4 8 0',
+  tag:'M3 3h8l10 10-8 8L3 11z M7 7h.1',
   basket:'M3 10h18l-2 10H5z M7 10l4-7m6 7-4-7m-4 11v3m5-3v3',
   utensils:'M4 3v7q3 4 6 0V3M7 3v18m13-18q-6 4-6 11h5m1-11v18',
   bus:'M4 18V6q0-3 3-3h10q3 0 3 3v12z M4 12h16M7 16h1m8 0h1M6 18v3m12-3v3',
@@ -24,7 +26,7 @@ const paths = {
   trash:'M3 6h18M9 6V3h6v3M6 7l1 14h10l1-14m-8 3v8m4-8v8',
 };
 export function icon(name) {
-  return '<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
+  return '<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
 }
 export function cents(input) {
   const value=String(input).trim().replace(',','.');

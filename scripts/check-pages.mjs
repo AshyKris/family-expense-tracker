@@ -8,7 +8,7 @@ const endpoint = new URL('/rest/v1/',url);
 const headers = {apikey:key};
 // Some projects limit the OpenAPI document to service_role. Check the tables
 // individually using an anonymous client without fetching any records.
-for (const table of ['families','family_members','family_key_checks','expense_revisions','budget_revisions']) {
+for (const table of ['families','family_members','family_key_checks','expense_revisions','budget_revisions','category_revisions']) {
   const result = await fetch(new URL(table+'?select=*&limit=0',endpoint),{headers,signal:AbortSignal.timeout(15000)});
   const body = await result.json().catch(()=>({}));
   if (![401,403].includes(result.status) || body.code !== '42501') {

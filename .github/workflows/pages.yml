@@ -19,6 +19,8 @@ jobs:
       - run: node scripts/check-pages.mjs
       - run: npm ci
       - run: npm test
+      - run: npx --no-install playwright install --with-deps webkit
+      - run: npm run test:webkit
       - run: npm run build -- --mode pages
       - uses: actions/upload-pages-artifact@v3
         with:

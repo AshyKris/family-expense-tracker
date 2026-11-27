@@ -47,9 +47,51 @@ test('entry, duplicate submit, editing, date filters, budgets, charts and themes
   click('[data-budget]');click('#carry');assert.equal($('#ba').value,'200');
   event($('dialog form'),'submit');await wait(()=>!$('dialog'));assert.match($('.track i').style.width,/90/);
   tab('more');for(const theme of ['dark','light','system']){click('[data-theme-option="'+theme+'"]');assert.equal(w.localStorage.getItem('tracker-theme'),theme)}
-  assert.match($('#updates').textContent,/1\.2\.0/);
+  assert.match($('#updates').textContent,/1\.2\.1/);
   tab('history');click('[data-del]');await wait(()=>all('.entry').length===0);
   tab('stats');assert.equal($('.track i').style.width,'0%');
   click('[data-budget]');click('#clear-limit');await wait(()=>!$('dialog'));assert.equal($('.track'),null);
   assert.deepEqual(alerts,[]);
+});
+
+test('category creation keeps draft, deletion preserves expense totals, manual reassignment clears the group',async t=>{
+  const bundle=await build({entryPoints:['src/main.js'],bundle:true,format:'iife',write:false,loader:{'.css':'empty'},define:{'import.meta.env':'{}'}});
+  const dom=new JSDOM('<main id="app"></main>',{url:'https://example.test',runScripts:'outside-only'});t.after(()=>dom.window.close());
+  const w=dom.window,d=w.document;Object.assign(w,{TextEncoder,TextDecoder,fetch,Request,Response,Headers});
+  Object.defineProperty(w,'crypto',{value:crypto});
+  const confirmations=[],alerts=[];w.confirm=s=>{confirmations.push(s);return true};w.alert=s=>alerts.push(s);
+  w.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','')};
+  w.HTMLDialogElement.prototype.close=function(){this.onclose?.()};
+  w.eval(bundle.outputFiles[0].text);
+  const $=s=>d.querySelector(s), click=s=>$(s).click(),tab=name=>click('[data-tab="'+name+'"]');
+  const event=(el,type)=>el.dispatchEvent(new w.Event(type,{bubbles:true,cancelable:true}));
+  const fill=(s,v)=>{$(s).value=v;event($(s),'input')};
+  const wait=async fn=>{for(let i=0;i<80&&!fn();i++)await new Promise(r=>setTimeout(r,5));assert.ok(fn())};
+  fill('#amount','12,35');fill('#note','Draft');click('[data-new-category]');
+  fill('#category-name',' <Family> ');click('.swatches label:nth-child(4) input');event($('.category-editor'),'submit');
+  await wait(()=>!$('dialog'));
+  const id=$('[name=category]:checked').value;assert.equal($('#amount').value,'12,35');
+  assert.equal($('#category-choices').textContent.includes('<Family>'),true);
+  event($('#expense-form'),'submit');await wait(()=>$('#amount').value==='');
+  tab('history');assert.equal($('#feedback').textContent,'');fill('#fc',id);assert.match($('.entry').textContent,/<Family>/);
+  tab('more');click('#categories');click('[data-rename]');fill('#category-name','Longer name');event($('.category-editor'),'submit');await wait(()=>!$('dialog'));
+  const snapshot=()=>JSON.parse(w.localStorage.getItem('family-expenses-local-v1'));
+  const before=snapshot();click('[data-drop]');await wait(()=>!$('[data-drop]'));
+  assert.match(confirmations.at(-1),/Longer name.*1/);assert.deepEqual(snapshot(),before);
+  tab('stats');assert.match($('.total strong').textContent,/12,35/);assert.match($('#panel').textContent,/Без категории/);
+  click('[data-length="12"]');assert.equal(d.querySelectorAll('.trend-point').length,12);
+  tab('history');fill('#fc','uncategorized');assert.match($('.entry').textContent,/Без категории/);
+  click('[data-edit]');click('[name=category][value="Кот"]');event($('#expense-form'),'submit');await wait(()=>$('#amount').value==='');
+  tab('stats');assert.doesNotMatch($('#panel').textContent,/Без категории/);assert.equal(snapshot()[0].id,before[0].id);
+  assert.match($('.total strong').textContent,/12,35/);
+  tab('history');fill('#from','2100-01-01');assert.match($('#rows').textContent,/За выбранный период нет расходов/);
+  // Re-import older active metadata alongside a tombstone and a late expense.
+  tab('more');const late=crypto.randomUUID();
+  const tsv=['id\tamount_eur\tcategory\trecipient\tdate\tnote\trecord_type\tname\tcolor\tdeleted',
+    [id,'','','','','','category','Old name','#91AF80','false'].join('\t'),
+    [late,'1.23',id,'Together',localDay(),'late','expense'].join('\t')].join('\n');
+  Object.defineProperty($('#import'),'files',{value:[{text:async()=>tsv}]});
+  event($('#import'),'change');await wait(()=>snapshot().length===2);
+  tab('history');fill('#fc','uncategorized');assert.equal(d.querySelectorAll('.entry').length,1);
+  assert.match($('.entry').textContent,/late/);assert.equal(snapshot().find(x=>x.id===late).category,id);
 });
