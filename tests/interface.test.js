@@ -47,7 +47,7 @@ test('entry, duplicate submit, editing, date filters, budgets, charts and themes
   click('[data-budget]');click('#carry');assert.equal($('#ba').value,'200');
   event($('dialog form'),'submit');await wait(()=>!$('dialog'));assert.match($('.track i').style.width,/90/);
   tab('more');for(const theme of ['dark','light','system']){click('[data-theme-option="'+theme+'"]');assert.equal(w.localStorage.getItem('tracker-theme'),theme)}
-  assert.match($('#updates').textContent,/1\.2\.3/);
+  assert.match($('#updates').textContent,/1\.2\.4/);
   tab('history');click('[data-del]');await wait(()=>all('.entry').length===0);
   tab('stats');assert.equal($('.track i').style.width,'0%');
   click('[data-budget]');click('#clear-limit');await wait(()=>!$('dialog'));assert.equal($('.track'),null);

@@ -108,7 +108,7 @@ legend {margin-bottom:5px}
 .settings button:not([data-theme-option]),.settings .file,.settings summary {text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:12px 4px}
 .settings fieldset {margin-bottom:12px}
 .settings fieldset button {min-width:30%}
-#signout {color:var(--error)}
+#signout {color:var(--signout-ink,var(--error));padding:11px 4px 12px}
 .file {position:relative;margin:0;display:block}
 .file input {position:absolute;inset:0;opacity:0;cursor:pointer}
 dialog {width:min(calc(100% - 32px),420px);max-height:82dvh;overflow:auto}
@@ -221,7 +221,8 @@ body {font-family:var(--ui-font,"Helvetica Neue",Arial,sans-serif);font-weight:v
 #summary:empty {display:none}
 #expense-form {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--gap)}
 #expense-form>* {min-width:0}
-.amount-card,#category-choices,#expense-form>fieldset,.total,.settings>details,.appearance-preview {padding:var(--pad);border:1px solid var(--line);border-radius:14px;background:var(--input);--ink:var(--input-ink);--muted:var(--input-muted);color:var(--ink)}
+.amount-card,#category-choices,#expense-form>fieldset,.total,.settings>details,.appearance-preview,#signout {border:1px solid var(--line);border-radius:14px;background:var(--input)}
+.amount-card,#category-choices,#expense-form>fieldset,.total,.settings>details,.appearance-preview {padding:var(--pad);--ink:var(--input-ink);--muted:var(--input-muted);color:var(--ink)}
 #expense-form>fieldset {margin:0;min-width:0}
 #expense-form>fieldset legend {float:left;width:100%;padding:0;margin:0 0 8px}
 #expense-form input:not([type=radio]):not([type=range]),.wheel-shell,.choices:has([name=recipient]),#appearance select {background:var(--elevated);color:var(--elevated-ink)}

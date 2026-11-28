@@ -48,6 +48,7 @@ export function applyAppearance(){
     set(name+'-'+label,legible(wanted,color));
    }
  }
+ set('signout-ink',legible(dark?'#CB9298':'#A45E64',card));
  set('ink','var(--surface-ink)');set('muted','var(--surface-muted)');
  set('ui-font',p.font==='SF Pro'?'-apple-system,system-ui,sans-serif':'"'+p.font+'",Helvetica,Arial,sans-serif');
  set('weight',p.weight);set('gap',({'Компактная':10,'Стандартная':16,'Свободная':22}[p.density])+'px');set('pad',({'Компактная':10,'Стандартная':12,'Свободная':16}[p.density])+'px');

@@ -84,6 +84,19 @@ try {
         await page.click('[data-theme-option='+theme+']');
         await page.getByText('Плотность интерфейса',{exact:true}).click();
         await page.locator('[data-pref=density]').selectOption(density);
+        // Local mode has no account. Mount the account control in the real settings layout.
+        const logoutStyle=await page.evaluate(()=>{
+          const settings=document.querySelector('.settings'),button=document.createElement('button');
+          button.innerHTML=settings.querySelector('#updates svg').outerHTML+'Выйти из аккаунта';
+          settings.append(button);
+          const originalHeight=button.getBoundingClientRect().height;button.id='signout';
+          const card=getComputedStyle(settings.querySelector('details')),control=getComputedStyle(button);
+          const matched=['backgroundColor','borderRadius','borderTop','borderBottom','borderLeft','borderRight'].every(k=>card[k]===control[k]);
+          const svg=getComputedStyle(button.querySelector('svg'));
+          const result=matched&&originalHeight===button.getBoundingClientRect().height&&control.color===svg.stroke&&control.color!==card.color&&control.boxShadow==='none'&&control.textShadow==='none'&&svg.filter==='none';
+          button.remove();return result;
+        });
+        assert.ok(logoutStyle,'logout appearance and original height: '+theme+' '+density);
         for(const tab of ['more','history','stats','add']){
           if(tab!=='more')await page.click('[data-tab='+tab+']');
           await check(tab+' '+theme+' '+density);
