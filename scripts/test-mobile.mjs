@@ -77,6 +77,22 @@ try {
         await check(tab+' '+theme);
       }
     }
+    if(width===390){
+      for(const theme of ['light','dark'])for(const [density,gap] of [['Компактная',10],['Стандартная',16],['Свободная',22]]){
+        await page.click('[data-tab=more]');
+        await page.locator('details[data-group="Оформление"]>summary').click();
+        await page.click('[data-theme-option='+theme+']');
+        await page.getByText('Плотность интерфейса',{exact:true}).click();
+        await page.locator('[data-pref=density]').selectOption(density);
+        for(const tab of ['more','history','stats','add']){
+          if(tab!=='more')await page.click('[data-tab='+tab+']');
+          await check(tab+' '+theme+' '+density);
+          const distance=await page.evaluate(()=>document.querySelector('.amount-card')?.getBoundingClientRect().top-document.querySelector('#summary .total')?.getBoundingClientRect().bottom);
+          if(tab==='add')assert.equal(distance,gap);
+          else assert.equal(await page.locator('#summary').isVisible(),false);
+        }
+      }
+    }
     await page.emulateMedia({reducedMotion:'reduce',colorScheme:'dark'});
     await page.click('[data-tab=more]');await page.locator('details[data-group="Оформление"]>summary').click();await page.click('[data-theme-option=system]');
     await page.getByText('Типографика',{exact:true}).click();

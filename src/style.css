@@ -217,6 +217,8 @@ input[type=range]::-moz-range-thumb {background:var(--action);width:18px;height:
 body {font-family:var(--ui-font,"Helvetica Neue",Arial,sans-serif);font-weight:var(--weight,400)}
 .sticky {position:sticky;top:0;z-index:4;padding-top:max(4px,env(safe-area-inset-top));background:var(--surface);border-bottom:1px solid var(--line);margin-bottom:var(--gap)}
 #app {padding-top:0}
+.tab-sections {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--gap)}
+#summary:empty {display:none}
 #expense-form {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--gap)}
 #expense-form>* {min-width:0}
 .amount-card,#category-choices,#expense-form>fieldset,.total,.settings>details,.appearance-preview {padding:var(--pad);border:1px solid var(--line);border-radius:14px;background:var(--input);--ink:var(--input-ink);--muted:var(--input-muted);color:var(--ink)}

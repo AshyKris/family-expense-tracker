@@ -114,7 +114,7 @@ function today(){return localDay()}
 function base(){
   $('#app').innerHTML=`<div class="sticky"><header><h1>Расходы</h1><button id="indicator" aria-expanded="false" aria-controls="sync-panel"><i></i><span></span> ⌄</button></header>
   <div id="sync-panel" inert><div><small>В очереди <b id="count"></b></small><small>Последний обмен <b id="last"></b></small><button id="manual">${icon("refresh")} Синхронизировать сейчас</button></div></div>
-  <nav>${['Добавить','История','Статистика','Ещё'].map((name,i)=>`<button data-tab="${['add','history','stats','more'][i]}">${name}</button>`).join('')}</nav></div><div id="summary"></div><section id="panel"></section><output id="feedback" aria-live="polite"></output>`;
+  <nav>${['Добавить','История','Статистика','Ещё'].map((name,i)=>`<button data-tab="${['add','history','stats','more'][i]}">${name}</button>`).join('')}</nav></div><div class="tab-sections"><div id="summary"></div><section id="panel"></section></div><output id="feedback" aria-live="polite"></output>`;
   $('#indicator').onclick=()=>{const p=$('#sync-panel');p.inert=!p.inert;$('#indicator').setAttribute('aria-expanded',String(!p.inert))};
   $('#manual').onclick=()=>synchronize();show('add');paintSync();
 }
