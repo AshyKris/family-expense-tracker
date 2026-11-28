@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export default defineConfig(async ({mode}) => {
@@ -21,8 +21,9 @@ export default defineConfig(async ({mode}) => {
       const html = await readFile('dist/index.html','utf8');
       const assets = Array.from(html.matchAll(/(?:src|href)="(\.\/assets\/[^"]+)"/g), item => item[1]);
       if (!assets.length) throw Error('Missing application assets');
+      const fonts=(await readdir(join('dist','assets'))).filter(p=>p.endsWith('.woff2')).sort().map(p=>'./assets/'+p);
       const resources = {};
-      for (const url of ['./','./index.html','./icon.svg','./manifest.webmanifest',...assets]) {
+      for (const url of ['./','./index.html','./icon.svg','./manifest.webmanifest',...assets,...fonts]) {
         const bytes = await readFile(join('dist',url === './' ? 'index.html' : url));
         resources[url] = 'sha256-' + createHash('sha256').update(bytes).digest('base64');
       }

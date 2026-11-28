@@ -47,7 +47,23 @@ test('budget migration preserves v1, is repeatable, enforces roles, family isola
     await assert.rejects(()=>query(statement),{code:'42501'});
   await login(stranger);assert.equal((await query('select * from category_revisions')).rows.length,0);
   await assert.rejects(()=>append('category',budget,3,stranger),{code:'42501'});
+  await db.exec('reset role');
+  const icons=await readFile('supabase/migrations/1.2.2-icons.sql','utf8');
+  await db.exec(icons);await db.exec(icons);
+  const iconChecks=await query(await readFile('supabase/check-1.2.2.sql','utf8'));
+  assert.ok(Object.values(iconChecks.rows[0]).every(x=>x===true));
+  await login(user);await append('icon',budget,1,user);
+  await login(partner);await append('icon',budget,2,partner);
+  assert.equal((await query('select * from icon_revisions')).rows.length,2);
+  assert.equal((await query('select * from expense_revisions')).rows.length,1);
+  await assert.rejects(()=>append('icon',budget,3,user),{code:'42501'});
+  await assert.rejects(()=>append('icon',budget,2,partner),{code:'23505'});
+  await assert.rejects(()=>append('icon',budget,4,partner),{code:'23503'});
+  for(const statement of ['delete from icon_revisions','update icon_revisions set nonce=nonce'])
+    await assert.rejects(()=>query(statement),{code:'42501'});
+  await login(stranger);assert.equal((await query('select * from icon_revisions')).rows.length,0);
+  await assert.rejects(()=>append('icon',budget,3,stranger),{code:'42501'});
   await db.exec('reset role;set role anon');
-  for(const table of ['families','family_members','family_key_checks','expense_revisions','budget_revisions','category_revisions'])
+  for(const table of ['families','family_members','family_key_checks','expense_revisions','budget_revisions','category_revisions','icon_revisions'])
     await assert.rejects(()=>query('select * from '+table),{code:'42501'});
 });

@@ -1,4 +1,6 @@
 import './style.css';
+import './fonts.css';
+import {applyAppearance,appearanceControls} from './appearance.js';
 import { createClient } from '@supabase/supabase-js';
 import {makeVault, newKey, unlock} from './vault.js';
 
@@ -8,9 +10,24 @@ import {version} from '../package.json';
 import {PALETTE,UNASSIGNED,UNKNOWN,validId,categoryInfo,categoryInput,importedCategory,exportTSV} from './categories.js';
 import {dailyBudget,monthTitle,progressColor,spendingTrend} from './metrics.js';
 import {platformReady,readDeviceBox,saveDeviceBox,removeDeviceBox,registerDevice,wrapDevice,unwrapDevice} from './biometric.js';
+import {catalogue,builtinIcons,glyph} from './category-icons.js';
+import {mountWheel} from './wheel.js';
+let wheel,expanded=false,draft=null;
 const CATS=Object.keys(categories);
 let categoryVault=null, custom=[], deviceBox=null, manuallyUnlocked=false, canBiometric=false, trendLength=6;
-const info=id=>categoryInfo(id,custom);
+// Reserved UUIDv8 keys for built-ins; custom categories retain their own UUIDv4.
+const builtinOrder=['Продукты','Кафе и рестораны','Транспорт','Дом и быт','Здоровье','Кот','Развлечения','Другое'];
+const iconKey=id=>builtinOrder.includes(id)?'cdd6565d-6080-8ef4-9000-'+String(builtinOrder.indexOf(id)+1).padStart(12,'0'):id;
+let icons=[],iconVault=null;
+const iconRecord=id=>icons.find(r=>r.id===iconKey(id)&&r.category===id);
+function info(id){const result=categoryInfo(id,custom),chosen=iconRecord(id)?.icon;
+  return {...result,icon:result.id===id && Object.hasOwn(catalogue,chosen)?chosen:Object.hasOwn(builtinIcons,id)?builtinIcons[id]:'tag'};}
+async function writeIcon(category,icon,expected){
+  if(!Object.hasOwn(catalogue,icon)||!(CATS.includes(category)||validId(category)))throw Error('Неизвестная иконка или категория.');
+  const row={id:iconKey(category),category,icon};
+  if(iconVault){await iconVault.resolve(row,expected);refreshRows();void synchronize()}
+  else {icons=[...icons.filter(x=>x.id!==row.id),row];localStorage.setItem('tracker-local-icons',JSON.stringify(icons))}
+}
 const activeOptions=()=>[...CATS.map(id=>[id,id]),...custom.filter(c=>!c.deleted).map(c=>[c.id,c.name])];
 function groupOptions(rows) {
   const ids=new Set(rows.filter(x=>!x.deleted_at).map(x=>info(x.category).id));
@@ -27,7 +44,7 @@ const pct=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:1})+'%';
 const sum=rows=>rows.reduce((total,row)=>total+row.amount_cents,0);
 const monthRows=month=>expenses.filter(row=>!row.deleted_at && row.spent_on.startsWith(month));
 const budgetFor=month=>limits.find(row=>row.month===month);
-const pending=()=>(vault?.pending()||0)+(budgetVault?.pending()||0)+(categoryVault?.pending()||0);
+const pending=()=>(vault?.pending()||0)+(budgetVault?.pending()||0)+(categoryVault?.pending()||0)+(iconVault?.pending()||0);
 document.documentElement.dataset.theme=localStorage.getItem('tracker-theme')||'system';
 const PEOPLE=['Christian','Моди','Растик','Together'];
 // Persisted identifiers are deliberately independent of the visible labels.
@@ -35,7 +52,7 @@ const LABELS={'Christian':'Kristian','Моди':'Madi','Растик':'Rustik','
 const personLabel=id=>LABELS[id]||id;
 const personId=label=>Object.keys(LABELS).find(id=>LABELS[id]===label)||label;
 const hasCloud=Boolean(import.meta.env.VITE_SUPABASE_URL&&import.meta.env.VITE_SUPABASE_ANON_KEY&&!import.meta.env.VITE_SUPABASE_URL.includes('YOUR'));
-if (!hasCloud) {limits=hasLocalBudgets();custom=JSON.parse(localStorage.getItem('tracker-local-categories')||'[]')}
+if (!hasCloud) {icons=JSON.parse(localStorage.getItem('tracker-local-icons')||'[]');limits=hasLocalBudgets();custom=JSON.parse(localStorage.getItem('tracker-local-categories')||'[]')}
 async function timedFetch(url,init={}) {
   const cancel=new AbortController();
   const timeout=setTimeout(()=>cancel.abort(),15000);
@@ -61,9 +78,9 @@ function serialized(job) {
 }
 function refreshRows() {
   if(!vault)return;
-  const previousCustom=JSON.stringify(custom);
+  const previousCustom=JSON.stringify([custom,icons]);icons=iconVault.rows();
   custom=categoryVault.rows();
-  const categoriesChanged=previousCustom!==JSON.stringify(custom);
+  const categoriesChanged=previousCustom!==JSON.stringify([custom,icons]);
   expenses = vault.rows();
   limits = budgetVault.rows();
   renderTotal();
@@ -78,7 +95,7 @@ function refreshRows() {
     $('.filters')?.dispatchEvent(new Event('input'));
   }
   if (tab === 'stats' && !document.querySelector('#stats-month:focus')) stats();
-  if(tab==='add' && categoriesChanged) refreshChoices();
+  if(tab==='add' && categoriesChanged){wheel?.commit();refreshChoices()}
   if(tab==='more') {showConflicts();if(document.querySelector('#my-categories')) drawCategoryList()}
 }
 async function record(value, expected = null) {
@@ -95,21 +112,24 @@ const $=s=>document.querySelector(s); const euro=c=>new Intl.NumberFormat('ru-RU
 const save=()=>localStorage.setItem(key,JSON.stringify(expenses)); const uuid=()=>crypto.randomUUID();
 function today(){return localDay()}
 function base(){
-  $('#app').innerHTML=`<header><h1>Расходы</h1><button id="indicator" aria-expanded="false" aria-controls="sync-panel"><i></i><span></span> ⌄</button></header>
+  $('#app').innerHTML=`<div class="sticky"><header><h1>Расходы</h1><button id="indicator" aria-expanded="false" aria-controls="sync-panel"><i></i><span></span> ⌄</button></header>
   <div id="sync-panel" inert><div><small>В очереди <b id="count"></b></small><small>Последний обмен <b id="last"></b></small><button id="manual">${icon("refresh")} Синхронизировать сейчас</button></div></div>
-  <div id="summary"></div><nav>${['Добавить','История','Статистика','Ещё'].map((name,i)=>`<button data-tab="${['add','history','stats','more'][i]}">${name}</button>`).join('')}</nav><section id="panel"></section><output id="feedback" aria-live="polite"></output>`;
+  <nav>${['Добавить','История','Статистика','Ещё'].map((name,i)=>`<button data-tab="${['add','history','stats','more'][i]}">${name}</button>`).join('')}</nav></div><div id="summary"></div><section id="panel"></section><output id="feedback" aria-live="polite"></output>`;
   $('#indicator').onclick=()=>{const p=$('#sync-panel');p.inert=!p.inert;$('#indicator').setAttribute('aria-expanded',String(!p.inert))};
   $('#manual').onclick=()=>synchronize();show('add');paintSync();
 }
 function show(tab){
-  currentTab=tab;dirty=false;notice('');
-  if(tab!=='add') editing=null;
+  if($('#expense-form')){wheel?.commit();if(dirty||editing)draft={amount:$('#amount').value,date:$('#date').value,note:$('#note').value,category:$('[name=category]:checked')?.value,recipient:$('[name=recipient]:checked')?.value,editing}}
+  wheel?.dispose();wheel=null;currentTab=tab;notice('');
+  if(tab==='add'&&editing&&draft?.editing?.id!==editing.id)draft=null;
+  if(tab==='add'&&draft)editing=draft.editing;
+  if(tab!=='add')editing=null;
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
   if(tab==='add')form(); if(tab==='history')history(); if(tab==='stats')stats(); if(tab==='more')more();renderTotal();
 }
 function paintSync(){
   if(!$('#indicator'))return;
-  const status=!vault?'Локально':!navigator.onLine?'Офлайн':syncing?'Синхронизация':syncError?'Ошибка синхронизации':Object.keys(budgetVault?.conflicts()||{}).length?'Сверить лимит':Object.keys(categoryVault?.conflicts()||{}).length?'Сверить категории':pending()||!lastSync?'Ожидание':'Синхронизировано';
+  const status=!vault?'Локально':!navigator.onLine?'Офлайн':syncing?'Синхронизация':syncError?'Ошибка синхронизации':Object.keys(budgetVault?.conflicts()||{}).length?'Сверить лимит':Object.keys(categoryVault?.conflicts()||{}).length?'Сверить категории':Object.keys(iconVault?.conflicts()||{}).length?'Сверить иконки':pending()||!lastSync?'Ожидание':'Синхронизировано';
   $('#indicator').dataset.status=status;$('#indicator span').textContent=status;
   $('#last').textContent=lastSync?new Date(lastSync).toLocaleTimeString('ru-RU'):'—';
   $('#count').textContent=pending();$('#manual').disabled=!vault||syncing;
@@ -122,16 +142,16 @@ function notice(message){
 }
 function categoryTone(color){const i=PALETTE.indexOf(color);return i<0?'var(--without-category)':'var(--cat-'+i+')'}
 function tone(kind, value) {
-  if(kind==='cat') return 'style="--tone:'+categoryTone(info(value).color)+'"';
+  if(kind==='cat') return 'style="--tone:'+categoryTone(info(value).color)+';--selected:var(--grid-'+info(value).color.slice(1)+')"';
   const index = (kind === 'cat' ? CATS : PEOPLE).indexOf(value);
-  return index < 0 ? '' : `style="--tone:var(--${kind}-${index})"`;
+  return index < 0 ? '' : `style="--tone:var(--${kind}-${index});--selected:var(--accent-${['79BDB5','D9A0B7','B77D5D','91B58A'][index]})"`;
 }
 
 function choices(name, title, kind, options, selected) {
   return `<fieldset><legend>${title}</legend><div class="choices">
     ${options.map(([value, label]) => `<label class="tile tinted" ${tone(kind, value)}>
       <input type="radio" name="${name}" value="${escapeHtml(value)}" ${value === selected ? 'checked' : ''}>
-      ${icon(kind==='cat'?info(value).icon:value==='Together'?'star':'person')}<span>${escapeHtml(label)}</span>
+      ${kind==='cat'?glyph(info(value).icon):icon(value==='Together'?'star':'person')}<span>${escapeHtml(label)}</span>
     </label>`).join('')}
     ${kind==='cat'?'<button type="button" class="new-tile" data-new-category>＋ Категория</button>':''}
   </div></fieldset>`;
@@ -145,7 +165,12 @@ function categoryChoices(selected){
 function refreshChoices(selected){
   const slot=$('#category-choices');if(!slot)return;
   const id=selected ?? $('[name=category]:checked')?.value;
-  slot.innerHTML=categoryChoices(editing?.category===id||activeOptions().some(([v])=>v===id)?id:null);
+  wheel?.dispose();
+  slot.innerHTML=categoryChoices(editing?.category===id||activeOptions().some(([v])=>v===id)?id:CATS[0]);
+  wheel=mountWheel(slot,{info,glyph,escape:escapeHtml,expanded,onInput:()=>{dirty=true},onExpand:value=>{
+    const current=$('[name=category]:checked')?.value;expanded=value;refreshChoices(current);
+    slot.querySelector(value?'.wheel-heading button':'.wheel')?.focus({preventScroll:true});
+  }});
 }
 const optionHTML=(values,label)=>'<option value="">'+label+'</option>'+values.map(([v,n])=>'<option value="'+escapeHtml(v)+'">'+escapeHtml(n)+'</option>').join('');
 const historyOptions=()=>optionHTML(groupOptions(expenses),'Все категории');
@@ -154,21 +179,25 @@ const recipientOptions = PEOPLE.map(id => [id, personLabel(id)]);
 function form() {
   const expense = editing || {category: CATS[0], recipient: 'Together', spent_on: today(), amount_cents: 0, note: ''};
   $('#panel').innerHTML = `<form id="expense-form">
-    <label>Сумма, EUR<input required id="amount" inputmode="decimal" value="${expense.amount_cents ? expense.amount_cents / 100 : ''}" placeholder="0,00"></label>
+    <div class="amount-card"><label>Сумма, EUR<input required id="amount" inputmode="decimal" value="${expense.amount_cents ? expense.amount_cents / 100 : ''}" placeholder="0,00"></label>
     <input aria-label="Сумма в евро" id="range" type="range" min="0" max="150" value="${Math.min(150,Math.round(expense.amount_cents/100))}">
     <div class="ticks"><span>0 €</span><span>50 €</span><span>100 €</span><span>150 €</span></div>
     <div class="dates"><label>Дата<input required id="date" type="date" value="${escapeHtml(expense.spent_on)}"></label>
-    <label>Комментарий<input id="note" maxlength="160" value="${escapeHtml(expense.note)}" placeholder="Необязательно"></label></div>
+    <label>Комментарий<input id="note" maxlength="160" value="${escapeHtml(expense.note)}" placeholder="Необязательно"></label></div></div>
     <div id="category-choices">${categoryChoices(expense.category)}</div>
     ${choices('recipient','Для кого','person',recipientOptions,expense.recipient)}
     <button class="primary">${editing ? 'Сохранить изменения' : 'Добавить расход'}</button>
     ${editing ? '<button type="button" id="cancel">Отмена</button>' : ''}
   </form>`;
+  if(draft){$('#amount').value=draft.amount;$('#date').value=draft.date;$('#note').value=draft.note;
+    document.querySelectorAll('[name=recipient]').forEach(r=>r.checked=r.value===draft.recipient);
+    $('#range').value=Math.min(150,Number(draft.amount.replace(',','.'))||0)}
+  refreshChoices(draft?.category||expense.category);
   $('#range').oninput = event => $('#amount').value = event.target.value;
   $('#amount').oninput=()=>{const value=Number($('#amount').value.replace(',','.'));if(Number.isFinite(value))$('#range').value=Math.min(150,value)};
   $('#expense-form').oninput=()=>{dirty=true};
   $('#expense-form').onsubmit = submit;
-  $('#cancel')?.addEventListener('click', () => { editing = null; dirty=false; form(); });
+  $('#cancel')?.addEventListener('click', () => { editing = null;draft=null;expanded=false;dirty=false; form(); });
 }
 function escapeHtml(v){return String(v).replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
 async function submit(event) {
@@ -178,7 +207,7 @@ async function submit(event) {
   const button = event.submitter;
   if (button) button.disabled = true;
   try {
-    const choice=$('[name=category]:checked');if(!choice)throw Error('Выберите активную категорию.');
+    wheel?.commit();const choice=$('[name=category]:checked');if(!choice)throw Error('Выберите активную категорию.');
     const now = new Date().toISOString();
     const value = {...editing, id:editing?.id || uuid(), family_id:familyId || 'local',
       created_by:editing?.created_by || user?.id || 'local', created_at:editing?.created_at || now,
@@ -186,7 +215,7 @@ async function submit(event) {
       recipient:$('[name=recipient]:checked').value, amount_cents:cents($('#amount').value),
       spent_on:$('#date').value, note:$('#note').value.trim()};
     await record(value,editing?._operation || null);
-    editing = null; dirty=false; if(currentTab==='add'){form();notice('Расход сохранён')}
+    editing = null;draft=null;expanded=false;dirty=false; if(currentTab==='add'){form();notice('Расход сохранён')}
   } catch (error) { alert(error.message); }
   finally { saving=false; if (button) button.disabled = false; }
 }
@@ -198,7 +227,7 @@ function history() {
     const from=$('#from').value,to=$('#to').value,month=$('#month').value;
     const category=$('#fc').value,recipient=$('#fp').value;
     const filter=$('#fc'), filterIcon=$('#filter-icon');
-    filterIcon.innerHTML=icon(category?info(category).icon:'tag');filter.title=filter.selectedOptions[0]?.textContent||'';
+    filterIcon.innerHTML=glyph(category?info(category).icon:'tag');filter.title=filter.selectedOptions[0]?.textContent||'';
     filter.parentElement.style.setProperty('--tone',category?categoryTone(info(category).color):'var(--cat-7)');
     $('#fp').style.setProperty('--tone',recipient?'var(--person-'+PEOPLE.indexOf(recipient)+')':'var(--cat-7)');
     const rows=expenses.filter(expense=>!expense.deleted_at && expense.spent_on.startsWith(month)
@@ -213,7 +242,7 @@ function history() {
       const parsed=new Date(d+'T12:00:00');
       const dateLabel=Number.isNaN(parsed.valueOf())?d:parsed.toLocaleDateString('ru-RU',{day:'numeric',month:'long',...(d.slice(0,4)!==today().slice(0,4)?{year:'numeric'}:{})});
       const group=i&&rows[i-1].spent_on===d?'':`<h3>${dayLabel}${escapeHtml(dateLabel)}</h3>`;
-      return group+`<article class="entry"><i class="badge tinted" ${tone('cat',x.category)}>${icon(info(x.category).icon)}</i>
+      return group+`<article class="entry"><i class="badge tinted" ${tone('cat',x.category)}>${glyph(info(x.category).icon)}</i>
       <div><b>${escapeHtml(x.note||info(x.category).name)}</b><small>${escapeHtml(info(x.category).name)} · <span class="tag tinted" ${tone('person',x.recipient)}>${escapeHtml(personLabel(x.recipient))}</span></small></div>
       <aside><b>−${euro(x.amount_cents)}</b><div><button aria-label="Редактировать" data-edit="${escapeHtml(x.id)}">${icon('edit')}</button><button aria-label="Удалить" data-del="${escapeHtml(x.id)}">${icon('trash')}</button></div></aside></article>`;
     }).join('')+(rows.length?'':'<p class="empty">За выбранный период нет расходов</p>');
@@ -239,7 +268,7 @@ function summary(month){
   const daily=dailyBudget(month,limit,used);
   return `<section class="total" data-month="${month}"><small>${monthTitle(month)}</small><strong>${euro(used)}</strong>
     <button data-budget="${month}"><span>${limit?'Лимит месяца':'Установить лимит'}</span><span class="limit-amount">${limit?euro(limit):''} ${icon('edit')}</span></button>
-    ${p?`<div class="track"><i style="width:${p.width}%;background:${progressColor(p.percent)}"></i></div>
+    ${p?`<div class="track"><i style="width:${p.width}%;color:${progressColor(p.percent)};background:${progressColor(p.percent)}"></i></div>
     <div class="line"><small>${pct(p.percent)} использовано</small><small>${p.balance<0?'Превышение':'Осталось'} ${euro(Math.abs(p.balance))}</small></div>`:''}${daily?`<div class="daily"><span>Доступно на день<small>До конца месяца · ${daily.days} дн.</small></span><b>${euro(daily.cents)}</b></div>`:''}</section>`;
 }
 function progressSnapshot(){
@@ -268,7 +297,7 @@ function stats(){
   for(const [id,n] of people){if(!n)continue;const end=start+share(n),gap=Math.min(.6,(end-start)/6);
     segments.push(`color-mix(in srgb,var(--person-${PEOPLE.indexOf(id)}) 88%,transparent) ${start}% ${end-gap}%,transparent ${end-gap}% ${end}%`);start=end}
   $('#panel').innerHTML=`<input aria-label="Месяц статистики" id="stats-month" type="month" value="${statsMonth}">${summary(statsMonth)}
-    <h2>Расходы по категориям</h2>${groups.map(([c,n,label])=>`<div class="chartrow" ${tone('cat',c)}><span>${icon(info(c).icon)} ${escapeHtml(label)}</span><b>${euro(n)}</b><small>${pct(share(n))}</small><div class="bar-track"><i style="width:${100*n/max}%"></i></div></div>`).join('')}
+    <h2>Расходы по категориям</h2>${groups.map(([c,n,label])=>`<div class="chartrow" ${tone('cat',c)}><span>${glyph(info(c).icon)} ${escapeHtml(label)}</span><b>${euro(n)}</b><small>${pct(share(n))}</small><div class="bar-track"><i style="width:${100*n/max}%"></i></div></div>`).join('')}
     <h2>Расходы по участникам</h2><div class="distribution"><div class="donut" style="--ring:${segments.length?'conic-gradient('+segments.join(',')+')':'var(--line)'}"><div class="donut-label"><b>${euro(total)}</b><small>Всего</small></div></div>
     <ul class="legend">${people.map(([id,n])=>`<li ${tone('person',id)}><span>${personLabel(id)}</span><b>${euro(n)}</b><small>${pct(share(n))}</small></li>`).join('')}</ul></div>${trendCard()}`;
   document.querySelectorAll('[data-length]').forEach(b=>b.onclick=()=>{trendLength=Number(b.dataset.length);stats()});
@@ -299,35 +328,49 @@ async function writeCategory(row,expected=null) {
 }
 function drawCategoryList(){
   const section=$('#my-categories');
-  const active=custom.filter(c=>!c.deleted);
+  const active=[...CATS.map(id=>({id,name:id,builtin:true})),...custom.filter(c=>!c.deleted)];
   section.innerHTML='<h2>Мои категории</h2>'+active.map(c=>{
     const count=expenses.filter(x=>!x.deleted_at&&x.category===c.id).length;
-    return `<div class="cat-row"><i class="badge tinted" ${tone('cat',c.id)}>${icon('tag')}</i><span>${escapeHtml(c.name)}<small>Расходов: ${count}</small></span><button data-rename="${escapeHtml(c.id)}" aria-label="Редактировать категорию">${icon('edit')}</button><button data-drop="${escapeHtml(c.id)}" aria-label="Удалить категорию">${icon('trash')}</button></div>`;
+    return `<div class="cat-row"><i class="badge tinted" ${tone('cat',c.id)}>${glyph(info(c.id).icon)}</i><span>${escapeHtml(c.name)}<small>Расходов: ${count}</small></span><button data-rename="${escapeHtml(c.id)}" aria-label="Редактировать категорию">${icon('edit')}</button>${c.builtin?'':`<button data-drop="${escapeHtml(c.id)}" aria-label="Удалить категорию">${icon('trash')}</button>`}</div>`;
   }).join('')+(active.length?'':'<p>Пользовательских категорий пока нет.</p>')+'<button data-new-category>＋ Категория</button>';
 }
 function categoryEditor(id){
-  const old=custom.find(c=>c.id===id);
+  const builtin=CATS.includes(id),old=builtin?info(id):custom.find(c=>c.id===id);
+  const newId=id||uuid();const expectedIcon=iconRecord(id)?._operation||null, initialIcon=info(id).icon;let selectedIcon=initialIcon;
   if(id && (!old||old.deleted))return;
   const alternate=categoryVault?.conflicts()[id];
   const dialog=document.createElement('dialog');document.body.append(dialog);
   dialog.innerHTML=`<form class="category-editor"><h2>${old?'Изменить категорию':'Новая категория'}</h2>
-    <label>Название<input required maxlength="100" id="category-name" value="${escapeHtml(old?.name||'')}"></label>
-    <fieldset><legend>Цвет</legend><div class="swatches">${PALETTE.map((c,i)=>`<label style="--tone:${categoryTone(c)}"><input type="radio" name="cat-color" value="${c}" aria-label="Цвет ${i+1}, ${c}" ${(old?.color||PALETTE[0])===c?'checked':''}><span>✓</span></label>`).join('')}</div></fieldset>
-    <small>Предпросмотр</small><div class="tile tinted" id="category-preview">${icon('tag')} <span></span></div>
+    <label>Название<input required maxlength="100" id="category-name" ${builtin?'readonly':''} value="${escapeHtml(old?.name||'')}"></label>
+    <fieldset ${builtin?'hidden disabled':''}><legend>Цвет</legend><div class="swatches">${PALETTE.map((c,i)=>`<label style="--tone:${categoryTone(c)}"><input type="radio" name="cat-color" value="${c}" aria-label="Цвет ${i+1}, ${c}" ${(old?.color||PALETTE[0])===c?'checked':''}><span>✓</span></label>`).join('')}</div></fieldset>
+    <fieldset><legend>Иконка</legend><div class="icon-grid">${Object.entries(catalogue).map(([code,[,label]])=>`<button type="button" aria-label="${label}" data-icon="${code}" aria-pressed="${code===selectedIcon}">${glyph(code)}</button>`).join('')}</div></fieldset>
+    <button type="button" id="reset-icon">Вернуть исходную иконку</button><small>Предпросмотр</small><div class="tile tinted" id="category-preview">${icon('tag')} <span></span></div>
     ${alternate?`<p>Есть другая правка: ${escapeHtml(alternate.name)}.</p><button type="button" id="use-alternate">Подставить мою правку</button>`:''}
     <p role="status" class="form-error"></p><div class="dialog-actions"><button type="button" id="cancel-category">Отмена</button><button class="primary">Сохранить</button></div></form>`;
   dialog.onclose=()=>dialog.remove();dialog.showModal();
   const name=$('#category-name'), color=()=>dialog.querySelector('[name=cat-color]:checked').value;
-  function preview(){const tile=$('#category-preview');tile.style.setProperty('--tone',categoryTone(color()));tile.querySelector('span').textContent=name.value.trim()||'Моя категория'}
+  function preview(){const tile=$('#category-preview');tile.style.setProperty('--tone',categoryTone(color()));tile.querySelector('svg').outerHTML=glyph(selectedIcon);tile.querySelector('span').textContent=name.value.trim()||'Моя категория'}
+  function choose(code){selectedIcon=code;dialog.querySelectorAll('[data-icon]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.icon===code)));preview()}
+  dialog.querySelectorAll('[data-icon]').forEach(b=>b.onclick=()=>choose(b.dataset.icon));
+  $('#reset-icon').onclick=()=>choose(builtinIcons[id]||'tag');
+  const competing=iconVault?.conflicts()[iconKey(id)];
+  if(competing&&Object.hasOwn(catalogue,competing.icon)){
+    const b=document.createElement('button');b.type='button';b.textContent='Моя конфликтующая иконка · '+catalogue[competing.icon][1];b.onclick=()=>choose(competing.icon);$('#reset-icon').after(b);
+  }
   dialog.oninput=preview;preview();
   $('#use-alternate')?.addEventListener('click',()=>{name.value=alternate.name;dialog.querySelectorAll('[name=cat-color]').forEach(r=>r.checked=r.value===alternate.color);preview()});
   $('#cancel-category').onclick=()=>dialog.close();
   dialog.querySelector('form').onsubmit=async event=>{
     event.preventDefault();if(saving)return;saving=true;
     try {
-      const row=categoryInput(old?.id||uuid(),name.value,color(),custom);
-      await writeCategory(row,old?._operation||null);
-      if(currentTab==='add'){refreshChoices(row.id);dirty=true}
+      const row=builtin?old:categoryInput(old?.id||newId,name.value,color(),custom);
+      const current=custom.find(c=>c.id===row.id);
+      if(current?.deleted)throw Error('Категория уже удалена.');
+      const changed=old ? row.name!==old.name||row.color!==old.color : !current||row.name!==current.name||row.color!==current.color;
+      if(!builtin && (changed||alternate))await writeCategory(row,old?._operation||null);
+      if(selectedIcon!==initialIcon||competing)await writeIcon(row.id,selectedIcon,expectedIcon);
+      if($('#my-categories'))drawCategoryList();
+      if(currentTab==='add'){expanded=false;refreshChoices(row.id);dirty=true}
       dialog.close();
     }catch(err){dialog.querySelector('.form-error').textContent=err.message}finally{saving=false}
   };
@@ -354,6 +397,8 @@ function showConflicts(){
       button.textContent='Совпало название · '+row.name+' ('+(index+1)+'/'+group.length+')';section.append(button);
     }
   }
+  for(const row of Object.values(iconVault?.conflicts()||{})){if(!activeOptions().some(([id])=>id===row.category))continue;
+    const b=document.createElement('button');b.dataset.rename=row.category;b.textContent='Сверить иконки · '+info(row.category).name;section.append(b)}
   for(const row of Object.values(categoryVault?.conflicts()||{})){
     const b=document.createElement('button');b.dataset.rename=row.id;b.textContent='Сверить категорию · '+info(row.id).name;section.append(b);
   }
@@ -365,6 +410,7 @@ function showConflicts(){
   }
 }
 function more(){
+  const openGroups=new Set([...document.querySelectorAll('.settings details[open]')].map(d=>d.dataset.group||d.querySelector('summary')?.textContent));
   $('#panel').innerHTML=`<div class="settings"><fieldset><legend>Оформление</legend>${['light','dark','system'].map((v,i)=>`<button data-theme-option="${v}" aria-pressed="${document.documentElement.dataset.theme===v}">${['Светлая','Тёмная','Системная'][i]}</button>`).join('')}</fieldset>
     <div class="setting-group"><button data-budget="${statsMonth}">Месячный лимит</button><button id="categories">Мои категории</button><div id="unresolved"></div><section id="category-section"></section></div>${vault?`<div class="setting-group"><button id="biometric" role="switch" aria-checked="${!!deviceBox}" ${!canBiometric&&!deviceBox?'disabled':''}>Разблокировка Face ID <small>${deviceBox?'Включена':canBiometric?'Включить':'Недоступна'}</small></button><button id="lock-history">Заблокировать историю</button></div>`:''}<div class="setting-group">${vault?'<button id="archive">Резервное копирование</button><label class="file">Восстановить копию<input id="restore" type="file" accept=".json"></label>':''}
     <label class="file">Импорт истории<input id="import" type="file" accept=".tsv"></label><button id="export">Экспорт истории</button>
@@ -376,6 +422,18 @@ function more(){
   })) $(selector)?.insertAdjacentHTML('afterbegin',icon(symbol));
   showConflicts();
   document.querySelectorAll('[data-theme-option]').forEach(b=>b.onclick=()=>{document.documentElement.dataset.theme=b.dataset.themeOption;localStorage.setItem('tracker-theme',b.dataset.themeOption);more()});
+  const settings=$('.settings'),groups=[...settings.children].filter(el=>el.tagName==='FIELDSET'||el.classList.contains('setting-group'));
+  const titles=['Оформление','Бюджет и категории',...(vault?['Безопасность']:[]),'Данные','Приложение'];
+  const captions={'Оформление':'Тема, шрифты, поверхности и акценты','Бюджет и категории':'Лимит расходов, мои категории','Безопасность':'Разблокировка и семейный ключ','Данные':'Импорт, экспорт и резервные копии','Приложение':'Версия и обновления'};
+  const symbols={'Оформление':'moon','Бюджет и категории':'calendar','Безопасность':'key','Данные':'download','Приложение':'info'};
+  groups.forEach((el,i)=>{const title=titles[i],d=document.createElement('details');d.dataset.group=title;el.before(d);
+    d.innerHTML='<summary>'+icon(symbols[title])+'<span>'+title+'<small>'+captions[title]+'</small></span></summary>';d.append(el);
+    if(title==='Оформление'){el.querySelector('legend').textContent='Тема';const mount=document.createElement('div');mount.id='appearance';d.append(mount);
+      const preview='<div class="appearance-preview"><small>Живой предпросмотр</small><div class="sample-budget">Месячный бюджет<div class="track"><i></i></div></div><div class="wheel-shell sample-wheel">'+glyph('bus-front')+' Транспорт</div><div class="sample-tile">'+glyph('bus-front')+' Транспорт</div><div class="sample-people"><span>Kristian</span> · Madi · Rustik · Together</div></div>';
+      appearanceControls(mount,preview);}
+    if(title==='Безопасность'&&$('#manage'))el.append($('#manage'));
+  });
+  settings.querySelectorAll('details').forEach(d=>d.open=openGroups.has(d.dataset.group||d.querySelector('summary')?.textContent));
   $('#categories').onclick=()=>{
     const section=$('#category-section');if(section.firstChild){section.replaceChildren();return}
     section.innerHTML='<div id="my-categories"></div>';drawCategoryList();
@@ -387,7 +445,7 @@ function more(){
   $('#signout')?.addEventListener('click',logout);
   $('#manage')?.addEventListener('click',()=>alert('Ключ текущей семьи (храните в менеджере паролей):\n'+familySecret));
   $('#archive')?.addEventListener('click',async()=>{try{
-    const data=await vault.archive({version:2,expenses,limits,categories:custom,categoryConflicts:categoryVault.conflicts(),conflicts:budgetVault.conflicts()});
+    const data=await vault.archive({version:3,expenses,limits,icons,iconConflicts:iconVault.conflicts(),categories:custom,categoryConflicts:categoryVault.conflicts(),conflicts:budgetVault.conflicts()});
     const url=URL.createObjectURL(new Blob([JSON.stringify(data)]));const a=document.createElement('a');a.href=url;a.download='family-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
   }catch(e){notice(e.message)}});
   $('#restore')?.addEventListener('change',async e=>{if(saving)return;saving=true;try{
@@ -395,6 +453,8 @@ function more(){
     if(!confirm('Добавить отсутствующие расходы и лимиты из этой копии?'))return;
     for(const row of data.categories||[])await mergeCategory(row);
     for(const row of Object.values(data.categoryConflicts||{}))if(custom.some(c=>c.id===row.id&&!c.deleted))await categoryVault.restoreConflict(row);
+    for(const row of data.icons||[])if(row.id===iconKey(row.category)&&!iconRecord(row.category)&&Object.hasOwn(catalogue,row.icon))await writeIcon(row.category,row.icon,null);
+    for(const row of Object.values(data.iconConflicts||{}))if(row.id===iconKey(row.category)&&Object.hasOwn(catalogue,row.icon))await iconVault.restoreConflict(row);
     for(const row of data.expenses)if(!expenses.some(x=>x.id===row.id))await record(row);
     for(const row of data.limits||[])if(!budgetFor(row.month))await writeBudget(row.month,row.amount_cents,null);
     for(const row of Object.values(data.conflicts||{}))await budgetVault.restoreConflict(row);
@@ -437,7 +497,7 @@ async function synchronize(){
   if(!navigator.onLine||document.hidden){paintSync();schedule(20000);return}
   syncing=true;paintSync();
   try{
-    await vault.sync();await budgetVault.sync();await categoryVault.sync();lastSync=Date.now();retry=0;syncError=false;
+    await vault.sync();await budgetVault.sync();await categoryVault.sync();await iconVault.sync();lastSync=Date.now();retry=0;syncError=false;
   }catch(e){syncError=true;retry++;if(String(e.message).startsWith('Конфликт'))notice(e.message)}
   finally{syncing=false;refreshRows();paintSync();
     schedule(retry?Math.min(120000,1500*2**Math.min(7,retry))*(.8+Math.random()*.4):pending()?100:20000)}
@@ -470,7 +530,7 @@ const deviceAccount = 'tracker-last-unlocked';
 const revokeSlot=()=> 'tracker-revoke-device:'+familyId+':'+user.id;
 function clearUnlocked(){
   clearTimeout(timer);clearTimeout(noticeTimer);
-  vault=null;budgetVault=null;categoryVault=null;familySecret=null;editing=null;
+  vault=null;budgetVault=null;categoryVault=null;iconVault=null;icons=[];familySecret=null;editing=null;draft=null;expanded=false;dirty=false;wheel?.dispose();wheel=null;
   expenses=[];limits=[];custom=[];deviceBox=null;manuallyUnlocked=false;lastSync=null;syncError=false;
   document.querySelectorAll('dialog').forEach(d=>d.remove());
   if($('#app'))$('#app').replaceChildren();
@@ -578,10 +638,10 @@ async function unlockScreen(offline) {
         check=fingerprint;
       }
       if (check!==fingerprint) throw Error('Ключ не подходит для этой семьи.');
-      const opened=await Promise.all(['expense','budget','category'].map(kind=>makeVault(supabase,user.id,familyId,keys,kind)));
-      [vault,budgetVault,categoryVault]=opened;
+      const opened=await Promise.all(['expense','budget','category','icon'].map(kind=>makeVault(supabase,user.id,familyId,keys,kind)));
+      [vault,budgetVault,categoryVault,iconVault]=opened;
       localStorage.setItem(deviceAccount,JSON.stringify({user:user.id,family:familyId,fingerprint}));
-      familySecret=secret;manuallyUnlocked=!biometric;custom=categoryVault.rows();
+      icons=iconVault.rows();familySecret=secret;manuallyUnlocked=!biometric;custom=categoryVault.rows();
       limits=budgetVault.rows();expenses=vault.rows(); base();
       window.addEventListener('online',synchronize);
       window.addEventListener('focus',synchronize);
@@ -594,12 +654,13 @@ async function unlockScreen(offline) {
 }
 async function init() {
   function themeChrome(){
+    applyAppearance();
     const theme=document.documentElement.dataset.theme;
     const dark=theme==='dark'||(theme==='system'&&window.matchMedia?.('(prefers-color-scheme: dark)').matches);
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content',dark?'#191919':'#F8F8F6');
   }
   new MutationObserver(themeChrome).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
-  window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change',themeChrome);themeChrome();
+  window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change',()=>{themeChrome();if(currentTab==='more'&&$('#appearance'))more()});themeChrome();
   setupUpdates(()=>!saving&&!dirty&&!editing&&!document.querySelector('dialog[open]') && !document.querySelector('#login input:focus,#secret:focus'),notice);
   let displayedDay=today(), calendarTimer;
   function calendar(){
@@ -633,5 +694,5 @@ async function init() {
     });
   } catch (error) { $('#app').textContent=error.message+' Откройте приложение повторно.'; }
 }
-document.addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b&&!saving){if(dirty&&!confirm('Отменить несохранённый ввод?'))return;if(currentTab==='add')editing=null;show(b.dataset.tab)}const budget=e.target.closest('[data-budget]');if(budget)budgetEditor(budget.dataset.budget);if(e.target.closest('[data-new-category]'))categoryEditor();const rename=e.target.closest('[data-rename]'),drop=e.target.closest('[data-drop]');if(rename)categoryEditor(rename.dataset.rename);if(drop)void deleteCategory(drop.dataset.drop)});init();
+document.addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b&&!saving){if(b.dataset.tab===currentTab)return;show(b.dataset.tab)}const budget=e.target.closest('[data-budget]');if(budget)budgetEditor(budget.dataset.budget);if(e.target.closest('[data-new-category]'))categoryEditor();const rename=e.target.closest('[data-rename]'),drop=e.target.closest('[data-drop]');if(rename)categoryEditor(rename.dataset.rename);if(drop)void deleteCategory(drop.dataset.drop)});init();
 

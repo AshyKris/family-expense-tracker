@@ -155,14 +155,33 @@ test('conflicting names remain available until explicitly resolved',async()=>{
   await b.resolve(b.conflicts()[id],b.rows()[0]._operation);await b.sync();await a.sync();
   assert.equal(a.rows()[0].name,'Local');assert.deepEqual(b.conflicts(),{});
 });
-test('category key is isolated from both existing encryption domains even at the same nonce',async t=>{
+test('expense, budget, category and icon use independent keys even at the same nonce',async t=>{
   const {api}=await setup('category'),keys=await unlock(newKey()),data={id:crypto.randomUUID(),name:'same'};
-  const stores=await Promise.all(['category','budget','expense'].map(k=>makeVault(api,'a','family',keys,k)));
+  const stores=await Promise.all(['category','budget','expense','icon'].map(k=>makeVault(api,'a','family',keys,k)));
   const rng=t.mock.method(crypto,'getRandomValues',iv=>iv.fill(5));
   try{for(const s of stores)await s.enqueue(data,null)}finally{rng.mock.restore()}
   for(const s of stores)await s.sync();
   const rows=[...api.tables.values()].flat();assert.equal(new Set(rows.map(x=>x.nonce)).size,1);
-  assert.equal(new Set(rows.map(x=>Buffer.from(x.ciphertext,'base64').subarray(0,-16).toString('hex'))).size,3);
+  assert.equal(new Set(rows.map(x=>Buffer.from(x.ciphertext,'base64').subarray(0,-16).toString('hex'))).size,4);
+});
+
+test('icon edits survive lost ACK, offline conflict, restart and encrypted backup',async()=>{
+  const {a,b,api,device}=await setup('icon'),id=crypto.randomUUID();
+  const initial={id,category:id,icon:'coffee'};
+  await a.enqueue(initial,null);api.lost=true;await assert.rejects(()=>a.sync());
+  const original={...api.tables.get('icon_revisions')[0]};await a.sync();await b.sync();
+  assert.deepEqual(api.tables.get('icon_revisions'),[original]);
+  const head=b.rows()[0]._operation;
+  await b.enqueue({...initial,icon:'luggage'},head);
+  await a.enqueue({...initial,icon:'plane'},head);await a.sync();
+  await assert.rejects(()=>b.sync(),/Конфликт/);
+  const resumed=await device('b');assert.equal(resumed.conflicts()[id].icon,'luggage');
+  const archive=await resumed.archive({version:3,icons:resumed.rows(),iconConflicts:resumed.conflicts()});
+  assert.ok(!JSON.stringify(archive).includes('luggage'));
+  assert.equal((await a.readArchive(archive)).iconConflicts[id].icon,'luggage');
+  await resumed.resolve(resumed.conflicts()[id],resumed.rows()[0]._operation);
+  await resumed.sync();await a.sync();assert.equal(a.rows()[0].icon,'luggage');
+  assert.equal(api.tables.size,1);assert.ok(!JSON.stringify([...api.tables.values()]).includes('luggage'));
 });
 
 test('encrypted archive restores category UUIDs and tombstones on a fresh client; stale and v1 backups preserve history',async()=>{

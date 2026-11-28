@@ -35,7 +35,7 @@ export async function open(key, box, context) {
 }
 // Only local commits hold this lock. Slow HTTP must never block offline entry.
 export async function makeVault(api, user, family, keys, kind = 'expense') {
-  if (kind !== 'expense' && kind !== 'budget' && kind !== 'category') throw Error('Unknown vault kind');
+  if (kind !== 'expense' && kind !== 'budget' && kind !== 'category' && kind !== 'icon') throw Error('Unknown vault kind');
   // Preserve legacy expenses. Each new journal and its cache have distinct keys.
   const key = kind !== 'expense' ? await domainKey(keys.derivationKey,family,kind,'revision') : keys.key;
   const cacheKey = kind !== 'expense' ? await domainKey(keys.derivationKey,family,kind,'cache') : keys.key;
@@ -129,7 +129,7 @@ export async function makeVault(api, user, family, keys, kind = 'expense') {
               conflicts[id]=local;
               return {...s,heads,queue,conflicts};
             }
-            if (kind === 'budget') return {...s,heads,queue,conflicts:{...s.conflicts,[id]:local}};
+            if (kind === 'budget' || kind === 'icon') return {...s,heads,queue,conflicts:{...s.conflicts,[id]:local}};
             const copy = {...local,id:crypto.randomUUID(),deleted_at:null,note:
               (local.deleted_at ? '[Конфликт удаления] ' : '[Конфликт правки] ') + (local.note||'')};
             return {...s,heads,queue:[...queue,await operation(copy,null)]};
@@ -138,6 +138,7 @@ export async function makeVault(api, user, family, keys, kind = 'expense') {
             if (state.conflicts?.[id]) throw Error('Конфликт категории. Откройте Мои категории.');
             return; // Remaining operations will retry from the current queue.
           }
+          if(kind==='icon')throw Error('Конфликт иконок. Откройте Мои категории.');
           throw Error(kind === 'budget' ? 'Конфликт лимита. Откройте месячный лимит и выберите вариант.' : 'Конфликт расхода. Обе версии сохранены в истории.');
         }
       }

@@ -47,7 +47,7 @@ test('entry, duplicate submit, editing, date filters, budgets, charts and themes
   click('[data-budget]');click('#carry');assert.equal($('#ba').value,'200');
   event($('dialog form'),'submit');await wait(()=>!$('dialog'));assert.match($('.track i').style.width,/90/);
   tab('more');for(const theme of ['dark','light','system']){click('[data-theme-option="'+theme+'"]');assert.equal(w.localStorage.getItem('tracker-theme'),theme)}
-  assert.match($('#updates').textContent,/1\.2\.1/);
+  assert.match($('#updates').textContent,/1\.2\.2/);
   tab('history');click('[data-del]');await wait(()=>all('.entry').length===0);
   tab('stats');assert.equal($('.track i').style.width,'0%');
   click('[data-budget]');click('#clear-limit');await wait(()=>!$('dialog'));assert.equal($('.track'),null);
@@ -67,16 +67,21 @@ test('category creation keeps draft, deletion preserves expense totals, manual r
   const event=(el,type)=>el.dispatchEvent(new w.Event(type,{bubbles:true,cancelable:true}));
   const fill=(s,v)=>{$(s).value=v;event($(s),'input')};
   const wait=async fn=>{for(let i=0;i<80&&!fn();i++)await new Promise(r=>setTimeout(r,5));assert.ok(fn())};
-  fill('#amount','12,35');fill('#note','Draft');click('[data-new-category]');
+  fill('#amount','12,35');fill('#note','Draft');tab('more');tab('add');assert.equal($('#note').value,'Draft');
+  click('.wheel-heading button');click('[data-new-category]');assert.equal(d.querySelectorAll('[data-icon]').length,32);
+  click('[data-icon="plane"]');
   fill('#category-name',' <Family> ');click('.swatches label:nth-child(4) input');event($('.category-editor'),'submit');
   await wait(()=>!$('dialog'));
   const id=$('[name=category]:checked').value;assert.equal($('#amount').value,'12,35');
   assert.equal($('#category-choices').textContent.includes('<Family>'),true);
   event($('#expense-form'),'submit');await wait(()=>$('#amount').value==='');
   tab('history');assert.equal($('#feedback').textContent,'');fill('#fc',id);assert.match($('.entry').textContent,/<Family>/);
-  tab('more');click('#categories');click('[data-rename]');fill('#category-name','Longer name');event($('.category-editor'),'submit');await wait(()=>!$('dialog'));
+  tab('more');click('#categories');click('[data-rename="'+id+'"]');fill('#category-name','Longer name');event($('.category-editor'),'submit');await wait(()=>!$('dialog'));
   const snapshot=()=>JSON.parse(w.localStorage.getItem('family-expenses-local-v1'));
-  const before=snapshot();click('[data-drop]');await wait(()=>!$('[data-drop]'));
+  const before=snapshot();assert.equal(JSON.parse(w.localStorage.getItem('tracker-local-icons')).find(x=>x.category===id).icon,'plane');
+  click('[data-rename="Транспорт"]');click('[data-icon="bike"]');event($('.category-editor'),'submit');await wait(()=>!$('dialog'));
+  assert.equal(JSON.parse(w.localStorage.getItem('tracker-local-icons')).find(x=>x.category==='Транспорт').icon,'bike');assert.deepEqual(snapshot(),before);
+  click('[data-drop]');await wait(()=>!$('[data-drop]'));
   assert.match(confirmations.at(-1),/Longer name.*1/);assert.deepEqual(snapshot(),before);
   tab('stats');assert.match($('.total strong').textContent,/12,35/);assert.match($('#panel').textContent,/Без категории/);
   click('[data-length="12"]');assert.equal(d.querySelectorAll('.trend-point').length,12);
